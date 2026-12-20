@@ -571,8 +571,12 @@ screws = show("ScrewsMock", mock_screws(), seat + 0.1 - 2 * COVER_LIFT)
 show("InsertsMock", mock_inserts(), -WALL_H)
 
 try:
-    step = os.path.join(os.path.dirname(os.path.abspath(__file__)), "NF-A4x20_Public-CAD.stp")
-    fan = Part.read(step)
+    here = os.path.dirname(os.path.abspath(__file__))
+    model = os.path.join(here, "NF-A4x20_Public-CAD.brep")
+    # Converting the STEP file segfaults OpenCASCADE 7.9 on aarch64.
+    if not os.path.exists(model):
+        model = os.path.join(here, "NF-A4x20_Public-CAD.stp")
+    fan = Part.read(model)
     fan.rotate(V(0, 0, 0), V(1, 0, 0), 90)
     # The STEP origin is not on a fan face, so place it by its bounding box.
     top = min(so.BoundBox.ZMin for so in fan.Solids)

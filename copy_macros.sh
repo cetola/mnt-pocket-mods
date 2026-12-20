@@ -32,22 +32,65 @@ sync_file() {
     fi
 }
 
-DESTS=(
-    "$HOME/.local/share/FreeCAD/v26-3/Macro"
-    "$HOME/Library/Application Support/FreeCAD/v26-3/Macro"
+# Every place FreeCAD may keep its data. Versioned folders look like v26-3.
+ROOTS=(
+    "${XDG_DATA_HOME:-$HOME/.local/share}/FreeCAD"
+    "$HOME/Library/Application Support/FreeCAD"
+    "$HOME/.var/app/org.freecad.FreeCAD/data/FreeCAD"
 )
 
-DEST=""
-for dir in "${DESTS[@]}"; do
-    if [[ -d "$dir" ]]; then
-        DEST="$dir"
-        break
-    fi
-done
+# One "version<TAB>path" line per install, newest version first. A folder
+# from before versioned folders counts as the oldest.
+find_dests() {
+    local root dir
+    for root in "${ROOTS[@]}"; do
+        for dir in "$root"/v[0-9]*-[0-9]*; do
+            if [[ -d "$dir" ]]; then
+                printf '%s\t%s\n' "${dir##*/}" "$dir/Macro"
+            fi
+        done
+        if [[ -d "$root/Macro" ]]; then
+            printf 'v0\t%s\n' "$root/Macro"
+        fi
+    done | sort -t "$(printf '\t')" -k1,1Vr
+}
 
-if [[ -z "$DEST" ]]; then
-    echo "No FreeCAD macro directory found. Nothing was copied."
-    exit 0
+DESTS=()
+while IFS=$'\t' read -r _ path; do
+    DESTS+=("$path")
+done < <(find_dests)
+
+if (( ${#DESTS[@]} == 0 )); then
+    echo "No FreeCAD folder found. Start FreeCAD once, then run this again." >&2
+    echo "Looked in:" >&2
+    printf '  %s\n' "${ROOTS[@]}" >&2
+    exit 1
+fi
+
+note() {
+    if [[ ! -d "$1" ]]; then
+        echo " (will be created)"
+    fi
+}
+
+if (( ${#DESTS[@]} == 1 )); then
+    DEST="${DESTS[0]}"
+    read -r -p "Copy to $DEST$(note "$DEST")? [y/N] " answer || answer=""
+    if [[ "$answer" != [yY]* ]]; then
+        echo "Nothing was copied."
+        exit 0
+    fi
+else
+    echo "FreeCAD macro folders, newest first:"
+    for i in "${!DESTS[@]}"; do
+        echo "  $((i + 1))) ${DESTS[$i]}$(note "${DESTS[$i]}")"
+    done
+    read -r -p "Copy to which one? [1-${#DESTS[@]}, Enter to cancel] " answer || answer=""
+    if ! [[ "$answer" =~ ^[1-9][0-9]*$ ]] || (( answer > ${#DESTS[@]} )); then
+        echo "Nothing was copied."
+        exit 0
+    fi
+    DEST="${DESTS[$((answer - 1))]}"
 fi
 
 cd "$(dirname "$0")"
@@ -60,12 +103,14 @@ if (( ${#files[@]} == 0 )); then
     exit 0
 fi
 
+mkdir -p "$DEST"
 echo "Copying to: $DEST"
 
 STEPS=(
     92125A128.step
     94459A140.step
     NF-A4x20_Public-CAD.stp
+    NF-A4x20_Public-CAD.brep
 )
 for step in "${STEPS[@]}"; do
     if [[ ! -f "$step" ]]; then
