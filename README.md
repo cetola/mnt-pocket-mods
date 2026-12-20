@@ -11,6 +11,14 @@ FreeCAD scripts for Pocket Reform covers.
 | `pocket-bottom-cover.FCMacro` | Plain bottom cover |
 | `pocket-bottom-cover-heft.FCMacro` | Bottom cover with a weighted base |
 
+## Boards
+
+| Folder | What it is |
+|---|---|
+| `display-back-arch-logo/` | MNT's display back plate (`pref-display-back-d7-gold`) with an Arch logo added. Includes the KiCad project and the logo image |
+
+## Copying the fan cover script
+
 Run `./copy_macros.sh` to copy the `.py` script and its 3D models to your
 FreeCAD Macro folder.
 

@@ -264,7 +264,7 @@
     "pinned_symbol_libs": []
   },
   "meta": {
-    "filename": "pref-display-back-d7-gold.kicad_pro",
+    "filename": "pocket-display-back-arch-logo.kicad_pro",
     "version": 3
   },
   "net_settings": {
@@ -316,8 +316,8 @@
     "legacy_lib_list": [],
     "top_level_sheets": [
       {
-        "filename": "pref-display-back-d7-gold.kicad_sch",
-        "name": "pref-display-back-d7-gold",
+        "filename": "pocket-display-back-arch-logo.kicad_sch",
+        "name": "pocket-display-back-arch-logo",
         "uuid": "00000000-0000-0000-0000-000000000000"
       }
     ]
