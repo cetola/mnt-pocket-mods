@@ -15,7 +15,7 @@ FreeCAD scripts for Pocket Reform covers.
 
 | Folder | What it is |
 |---|---|
-| `display-back-arch-logo/` | MNT's display back plate (`pref-display-back-d7-gold`) with an Arch logo added. Includes the KiCad project and the logo image |
+| `display-back-arch-logo/` | MNT's display back plate (`pref-display-back-d7-gold`) with an Arch logo added. A 36 mm strip on each side has no copper pour, for Wi-Fi antennas. Includes the KiCad project and the logo image |
 
 ## Copying the fan cover script
 
