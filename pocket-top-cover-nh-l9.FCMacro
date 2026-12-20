@@ -1,0 +1,256 @@
+import math
+import FreeCAD as App
+import Part
+import Sketcher
+
+L        = 200.2
+W        = 125.8
+R        = 7.417
+T        = 1.5
+HOLE_D   = 2.2
+HOLES = [
+    (5.402,   4.902), (68.502,  4.902), (131.752, 4.902), (194.802, 4.902),
+    (5.402, 120.902), (194.802, 120.902), (100.102, 120.952),
+]
+TOP_CHAMFER = 0.5
+
+CPU_POCKET_L  = 40.5
+CPU_POCKET_W  = 40.5
+CPU_POCKET_CX = 85.75
+CPU_POCKET_CY = 70.0
+
+VENT_POCKET_L  = 40.0
+VENT_POCKET_W  = 65.66
+VENT_POCKET_R  = 10.0
+VENT_POCKET_CX = 160.0
+VENT_POCKET_CY = 72.83
+
+ADD_MOUNTS         = True
+MOUNT_HOLE_D        = 4.5
+MOUNT_HOLE_OFFSET   = 4.5
+MOUNT_HOLE_SPACING  = 22.0
+MOUNT_RIB_ADD_T     = 0.25
+MOUNT_RIB_DEPTH     = 10.0
+MOUNT_RIB_MARGIN_X  = 5.0
+
+MOUNT_CSK_DEPTH = 1.6
+# 50 gives a 100 degree countersink here, measured on the built part. Do not change
+# it to 40. See docs/pocket-top-cover-nh-l9.md.
+MOUNT_CSK_ANGLE = 50.0
+MOUNT_CSK_INCLUDED_DEG = 100.0
+
+
+doc = App.newDocument("TopCoverNH")
+body = doc.addObject("PartDesign::Body", "Body")
+V = App.Vector
+Z = V(0, 0, 1)
+
+xy = None
+for f in body.Origin.OriginFeatures:
+    if "XY" in f.Label or "XY" in f.Name:
+        xy = f
+        break
+
+
+def new_sketch(name, zoff=0.0):
+    sk = doc.addObject("Sketcher::SketchObject", name)
+    body.addObject(sk)
+    if xy is not None:
+        sk.AttachmentSupport = [(xy, "")]
+        sk.MapMode = "FlatFace"
+        if zoff:
+            pl = App.Placement()
+            pl.Base = V(0, 0, zoff)
+            sk.AttachmentOffset = pl
+    return sk
+
+
+def add_rounded_rect(sk, x0, y0, x1, y1, r):
+    i0 = sk.GeometryCount
+    segs = [
+        ("line", V(x0 + r, y0, 0),     V(x1 - r, y0, 0)),
+        ("arc",  V(x1 - r, y0 + r, 0), -math.pi / 2, 0.0),
+        ("line", V(x1, y0 + r, 0),     V(x1, y1 - r, 0)),
+        ("arc",  V(x1 - r, y1 - r, 0), 0.0, math.pi / 2),
+        ("line", V(x1 - r, y1, 0),     V(x0 + r, y1, 0)),
+        ("arc",  V(x0 + r, y1 - r, 0), math.pi / 2, math.pi),
+        ("line", V(x0, y1 - r, 0),     V(x0, y0 + r, 0)),
+        ("arc",  V(x0 + r, y0 + r, 0), math.pi, 3 * math.pi / 2),
+    ]
+    for s in segs:
+        if s[0] == "line":
+            sk.addGeometry(Part.LineSegment(s[1], s[2]), False)
+        else:
+            _, c, a0, a1 = s
+            sk.addGeometry(Part.ArcOfCircle(Part.Circle(c, Z, r), a0, a1), False)
+    for k in range(8):
+        sk.addConstraint(Sketcher.Constraint("Coincident", i0 + k, 2, i0 + (k + 1) % 8, 1))
+
+
+def add_rect(sk, x0, y0, x1, y1):
+    i0 = sk.GeometryCount
+    pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    for k in range(4):
+        a, b = pts[k], pts[(k + 1) % 4]
+        sk.addGeometry(Part.LineSegment(V(a[0], a[1], 0), V(b[0], b[1], 0)), False)
+    for k in range(4):
+        sk.addConstraint(Sketcher.Constraint("Coincident", i0 + k, 2, i0 + (k + 1) % 4, 1))
+
+
+def add_circles(sk, pts, dia):
+    for (x, y) in pts:
+        sk.addGeometry(Part.Circle(V(x, y, 0), Z, dia / 2.0), False)
+
+
+def pad(sketch, length, name, reversed=False):
+    p = doc.addObject("PartDesign::Pad", name)
+    p.Profile = sketch
+    p.Length = length
+    p.Reversed = reversed
+    body.addObject(p)
+    doc.recompute()
+    return p
+
+
+def pocket(sketch, length, name, reversed=False):
+    p = doc.addObject("PartDesign::Pocket", name)
+    p.Profile = sketch
+    p.Length = length
+    p.Reversed = reversed
+    body.addObject(p)
+    doc.recompute()
+    return p
+
+
+def countersink_at(tip, name, zlvl, hole_dia, depth, angle):
+    names = []
+    for i, e in enumerate(tip.Shape.Edges):
+        bb = e.BoundBox
+        if abs(bb.ZMin - zlvl) < 1e-6 and abs(bb.ZMax - zlvl) < 1e-6:
+            if abs(bb.XLength - hole_dia) < 0.05 and abs(bb.YLength - hole_dia) < 0.05:
+                names.append("Edge%d" % (i + 1))
+    if not names:
+        App.Console.PrintWarning("%s: no matching edges, skipped.\n" % name)
+        return tip
+    try:
+        c = doc.addObject("PartDesign::Chamfer", name)
+        c.Base = (tip, names)
+        c.ChamferType = "Distance and Angle"
+        c.Size = depth
+        c.Angle = angle
+        body.addObject(c)
+        doc.recompute()
+        return c
+    except Exception as ex:
+        App.Console.PrintWarning(
+            "%s failed (%s) - lower the depth or do it by hand.\n" % (name, str(ex)[:60]))
+        return tip
+
+
+def chamfer_at(tip, name, zlvl, size, min_diag=5.0):
+    names = []
+    for i, e in enumerate(tip.Shape.Edges):
+        bb = e.BoundBox
+        if abs(bb.ZMin - zlvl) < 1e-6 and abs(bb.ZMax - zlvl) < 1e-6:
+            if math.hypot(bb.XLength, bb.YLength) > min_diag:
+                names.append("Edge%d" % (i + 1))
+    if not names:
+        App.Console.PrintWarning("%s: no matching edges, skipped.\n" % name)
+        return tip
+    try:
+        c = doc.addObject("PartDesign::Chamfer", name)
+        c.Base = (tip, names)
+        c.Size = size
+        body.addObject(c)
+        doc.recompute()
+        return c
+    except Exception as ex:
+        App.Console.PrintWarning(
+            "%s failed (%s) - lower the size or chamfer by hand.\n" % (name, str(ex)[:60]))
+        return tip
+
+
+out = new_sketch("Sketch_Outline")
+add_rounded_rect(out, 0, 0, L, W, R)
+doc.recompute()
+tip = pad(out, T, "Plate")
+
+hs = new_sketch("Sketch_Holes")
+add_circles(hs, HOLES, HOLE_D)
+doc.recompute()
+tip = pocket(hs, T + 1.0, "ScrewHoles", reversed=True)
+
+tip = chamfer_at(tip, "TopChamfer", T, TOP_CHAMFER)
+
+cx0, cx1 = CPU_POCKET_CX - CPU_POCKET_L / 2.0, CPU_POCKET_CX + CPU_POCKET_L / 2.0
+cy0, cy1 = CPU_POCKET_CY - CPU_POCKET_W / 2.0, CPU_POCKET_CY + CPU_POCKET_W / 2.0
+cpu_sk = new_sketch("Sketch_CPUPocket")
+add_rect(cpu_sk, cx0, cy0, cx1, cy1)
+doc.recompute()
+tip = pocket(cpu_sk, T + 1.0, "CPUPocket", reversed=True)
+
+vx0, vx1 = VENT_POCKET_CX - VENT_POCKET_L / 2.0, VENT_POCKET_CX + VENT_POCKET_L / 2.0
+vy0, vy1 = VENT_POCKET_CY - VENT_POCKET_W / 2.0, VENT_POCKET_CY + VENT_POCKET_W / 2.0
+vent_sk = new_sketch("Sketch_VentPocket")
+add_rounded_rect(vent_sk, vx0, vy0, vx1, vy1, VENT_POCKET_R)
+doc.recompute()
+tip = pocket(vent_sk, T + 1.0, "VentPocket", reversed=True)
+
+if ADD_MOUNTS:
+    pocket_half_w = CPU_POCKET_W / 2.0
+    north_edge_y = CPU_POCKET_CY + pocket_half_w
+    south_edge_y = CPU_POCKET_CY - pocket_half_w
+    hole_x_off = MOUNT_HOLE_SPACING / 2.0
+    rib_x0 = CPU_POCKET_CX - hole_x_off - MOUNT_RIB_MARGIN_X
+    rib_x1 = CPU_POCKET_CX + hole_x_off + MOUNT_RIB_MARGIN_X
+
+    mount_holes = [
+        (CPU_POCKET_CX - hole_x_off, north_edge_y + MOUNT_HOLE_OFFSET),
+        (CPU_POCKET_CX + hole_x_off, north_edge_y + MOUNT_HOLE_OFFSET),
+        (CPU_POCKET_CX - hole_x_off, south_edge_y - MOUNT_HOLE_OFFSET),
+        (CPU_POCKET_CX + hole_x_off, south_edge_y - MOUNT_HOLE_OFFSET),
+    ]
+
+    ribs_sk = new_sketch("Sketch_MountRibs", zoff=T)
+    add_rect(ribs_sk, rib_x0, north_edge_y, rib_x1, north_edge_y + MOUNT_RIB_DEPTH)
+    add_rect(ribs_sk, rib_x0, south_edge_y - MOUNT_RIB_DEPTH, rib_x1, south_edge_y)
+    doc.recompute()
+    tip = pad(ribs_sk, MOUNT_RIB_ADD_T, "MountRibs", reversed=False)
+
+    mh_sk = new_sketch("Sketch_MountHoles", zoff=T + MOUNT_RIB_ADD_T)
+    add_circles(mh_sk, mount_holes, MOUNT_HOLE_D)
+    doc.recompute()
+    tip = pocket(mh_sk, T + MOUNT_RIB_ADD_T + 1.0, "MountHoles", reversed=False)
+
+    tip = countersink_at(tip, "MountCountersink", T + MOUNT_RIB_ADD_T,
+                          MOUNT_HOLE_D, MOUNT_CSK_DEPTH, MOUNT_CSK_ANGLE)
+
+body.Tip = tip
+doc.recompute()
+try:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewIsometric()
+    Gui.SendMsgToActiveView("ViewFit")
+except Exception:
+    pass
+
+local_thickness = T + MOUNT_RIB_ADD_T
+App.Console.PrintMessage(
+    "\nTop cover (NH) built: %.1f x %.1f x %.1f mm lid.\n"
+    "  CPU pocket: %.1f x %.1f mm at (%.2f, %.2f)\n"
+    "  Vent pocket: %.1f x %.1f mm (r%.1f) at (%.2f, %.2f)\n"
+    "  Mounts: %s%s\n"
+    "UNVERIFIED, check before printing: vent pocket position against the real board.\n"
+    "SCREW LENGTH UNRESOLVED: local thickness is now %.2fmm. 90729A265/266/267 "
+    "(6.226/8.226/10.226mm head-inclusive, measured from the STEP files) are all too long "
+    "-- the shortest would engage ~%.2fmm into a hole with a measured 3.5mm max depth. "
+    "Do not print/order until this is resolved -- see docs/pocket-top-cover-nh-l9.md.\n"
+    % (L, W, T,
+       CPU_POCKET_L, CPU_POCKET_W, CPU_POCKET_CX, CPU_POCKET_CY,
+       VENT_POCKET_L, VENT_POCKET_W, VENT_POCKET_R, VENT_POCKET_CX, VENT_POCKET_CY,
+       "ON" if ADD_MOUNTS else "off",
+       (" (4x M%.1f holes, %.1fmm spacing, %.2fmm rib on top, %.1fmm x %.0fdeg countersink)"
+        % (MOUNT_HOLE_D, MOUNT_HOLE_SPACING, MOUNT_RIB_ADD_T, MOUNT_CSK_DEPTH,
+           MOUNT_CSK_INCLUDED_DEG))
+       if ADD_MOUNTS else "",
+       local_thickness, 6.226 - local_thickness))

@@ -1,0 +1,330 @@
+import math
+import FreeCAD as App
+import Part
+import Sketcher
+
+FAN_SIZE    = 92.0
+FAN_CORNER  = 5.0
+SCREW_DX    = 41.25
+SCREW_DY    = 41.25
+SCREW_D     = 4.5
+POST_D      = 9.0
+STANDOFF    = 0.5
+GRID_T      = 2.5
+CHAMFER     = 0.1
+
+HOLE_D      = 8.0
+PITCH       = 10.5
+GRID_AREA_R = 38.5
+
+HUB_L        = 107.4
+HUB_W        = 31.2
+HUB_H        = 9.9
+
+PLATFORM_MARGIN  = 6.0
+PLATFORM_T       = 6.0
+BOSS_D           = 24.0
+
+HUB_CLEAR_SIDE   = 0.6
+RAIL_T           = 6.0
+RAIL_H           = 11.0
+END_WALL_T       = 6.0
+LIP_DEPTH        = 2.2
+LIP_T            = 2.5
+LIP_CHAMFER      = 1.5
+BASE_CHAMFER     = 2.0
+CABLE_GAP_W      = 5.0
+
+
+CTAB_LEN       = 22.0
+CTAB_WIDTH     = 30.0
+CTAB_OVERLAP   = 3.0
+ZTIE_SLOT_LEN  = 10.0
+ZTIE_SLOT_WID  = 5.0
+CTAB_SLOT_GAP  = 14.0
+
+# Nonzero moves the cradle's screw holes off the grille's. See
+# docs/nh-l9-fan-grille-usb-hub.md.
+CLIP_HOLE_OUTWARD = 4.0
+
+assert HOLE_D <= 10.0
+SCREWS = [( SCREW_DX,  SCREW_DY), (-SCREW_DX,  SCREW_DY),
+          ( SCREW_DX, -SCREW_DY), (-SCREW_DX, -SCREW_DY)]
+CLIP_SCREWS = [(SCREW_DX, SCREW_DY - CLIP_HOLE_OUTWARD),
+               (-SCREW_DX, SCREW_DY - CLIP_HOLE_OUTWARD)]
+POST_KEEP = POST_D/2 + 2.0
+half = FAN_SIZE/2.0
+SQRT2 = math.sqrt(2.0)
+
+V = App.Vector
+Z = V(0, 0, 1)
+
+
+def grid_holes():
+    pts=[]; row_h=PITCH*math.sqrt(3)/2.0
+    nrow=int(GRID_AREA_R/row_h)+2; ncol=int(GRID_AREA_R/PITCH)+2
+    for r in range(-nrow,nrow+1):
+        y=r*row_h; xoff=(PITCH/2.0) if (r%2) else 0.0
+        for c in range(-ncol,ncol+1):
+            x=c*PITCH+xoff
+            if math.hypot(x,y)>GRID_AREA_R: continue
+            if any(math.hypot(x-sx,y-sy)<POST_KEEP+HOLE_D/2 for sx,sy in SCREWS): continue
+            pts.append((x,y))
+    return pts
+
+
+def new_sketch_in(body, xy, name, zoff=0.0):
+    sk = App.ActiveDocument.addObject("Sketcher::SketchObject", name)
+    body.addObject(sk)
+    if xy is not None:
+        sk.AttachmentSupport = [(xy, "")]
+        sk.MapMode = "FlatFace"
+        if zoff:
+            pl = App.Placement(); pl.Base = V(0, 0, zoff); sk.AttachmentOffset = pl
+    return sk
+
+
+def add_rounded_rect(sk,x0,y0,x1,y1,r):
+    i0=sk.GeometryCount
+    segs=[("line",V(x0+r,y0,0),V(x1-r,y0,0)),("arc",V(x1-r,y0+r,0),-math.pi/2,0.0),
+          ("line",V(x1,y0+r,0),V(x1,y1-r,0)),("arc",V(x1-r,y1-r,0),0.0,math.pi/2),
+          ("line",V(x1-r,y1,0),V(x0+r,y1,0)),("arc",V(x0+r,y1-r,0),math.pi/2,math.pi),
+          ("line",V(x0,y1-r,0),V(x0,y0+r,0)),("arc",V(x0+r,y0+r,0),math.pi,3*math.pi/2)]
+    for sg in segs:
+        if sg[0]=="line": sk.addGeometry(Part.LineSegment(sg[1],sg[2]),False)
+        else: _,c,a0,a1=sg; sk.addGeometry(Part.ArcOfCircle(Part.Circle(c,Z,r),a0,a1),False)
+    for k in range(8): sk.addConstraint(Sketcher.Constraint("Coincident",i0+k,2,i0+(k+1)%8,1))
+
+
+def add_rect(sk, x0, y0, x1, y1):
+    i0 = sk.GeometryCount
+    pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    for k in range(4):
+        a, b = pts[k], pts[(k + 1) % 4]
+        sk.addGeometry(Part.LineSegment(V(a[0], a[1], 0), V(b[0], b[1], 0)), False)
+    for k in range(4):
+        sk.addConstraint(Sketcher.Constraint("Coincident", i0 + k, 2, i0 + (k + 1) % 4, 1))
+
+
+def add_circles(sk,pts,dia):
+    for (x,y) in pts: sk.addGeometry(Part.Circle(V(x,y,0),Z,dia/2.0),False)
+
+
+def add_ztie_slot(sk, cx, cy):
+    add_rect(sk, cx - ZTIE_SLOT_LEN/2.0, cy - ZTIE_SLOT_WID/2.0,
+                 cx + ZTIE_SLOT_LEN/2.0, cy + ZTIE_SLOT_WID/2.0)
+
+
+def pad_in(body, sketch, length, name, reversed=False):
+    p = App.ActiveDocument.addObject("PartDesign::Pad", name)
+    p.Profile = sketch; p.Length = length; p.Reversed = reversed
+    body.addObject(p); App.ActiveDocument.recompute(); return p
+
+
+def pocket_in(body, sketch, length, name, reversed=True):
+    p = App.ActiveDocument.addObject("PartDesign::Pocket", name)
+    p.Profile = sketch; p.Reversed = reversed; p.Length = length
+    body.addObject(p); App.ActiveDocument.recompute(); return p
+
+
+def chamfer_edge_at(body, base_pad, name, y_target, z_target, size):
+    tol = 0.05
+    names = []
+    for i, e in enumerate(base_pad.Shape.Edges):
+        bb = e.BoundBox
+        if bb.YLength < 1e-6 and bb.ZLength < 1e-6 and bb.XLength > 1.0:
+            if abs(bb.YMin - y_target) < tol and abs(bb.ZMin - z_target) < tol:
+                names.append("Edge%d" % (i + 1))
+    if not names:
+        App.Console.PrintWarning(
+            "chamfer_edge_at(%s): no matching edge at y=%.3f z=%.3f -- skipped\n"
+            % (name, y_target, z_target))
+        return base_pad
+    ch = App.ActiveDocument.addObject("PartDesign::Chamfer", name)
+    ch.Base = (base_pad, names)
+    ch.Size = size
+    body.addObject(ch)
+    App.ActiveDocument.recompute()
+    return ch
+
+
+doc = App.newDocument("NH_L9_Cover_v3")
+
+shroud = doc.addObject("PartDesign::Body", "Shroud")
+xy_s = None
+for f in shroud.Origin.OriginFeatures:
+    if "XY" in f.Label or "XY" in f.Name: xy_s = f; break
+
+def new_sketch(name, zoff=0.0):
+    return new_sketch_in(shroud, xy_s, name, zoff)
+
+def pad(sketch, length, name):
+    return pad_in(shroud, sketch, length, name, reversed=False)
+
+def pocket(sketch, length, name):
+    return pocket_in(shroud, sketch, length, name, reversed=True)
+
+posts=new_sketch("Sketch_Posts",zoff=0.0); add_circles(posts,SCREWS,POST_D)
+doc.recompute(); pad(posts,STANDOFF,"Posts")
+
+plate=new_sketch("Sketch_Plate",zoff=STANDOFF)
+add_rounded_rect(plate,-half,-half,half,half,FAN_CORNER)
+doc.recompute(); plate_pad=pad(plate,GRID_T,"GridPlate")
+
+try:
+    names=[]
+    for i,e in enumerate(plate_pad.Shape.Edges):
+        bb=e.BoundBox
+        if bb.ZLength<1e-6 and math.hypot(bb.XLength,bb.YLength)>20.0:
+            if abs(bb.ZMax-(STANDOFF+GRID_T))<1e-3 or abs(bb.ZMax-STANDOFF)<1e-3:
+                names.append("Edge%d"%(i+1))
+    if names:
+        ch=doc.addObject("PartDesign::Chamfer","GripChamfer")
+        ch.Base=(plate_pad,names); ch.Size=CHAMFER
+        shroud.addObject(ch); doc.recompute()
+except Exception as e:
+    App.Console.PrintWarning("Grip chamfer skipped (%s)\n"%str(e)[:60])
+
+
+gh=new_sketch("Sketch_GridHoles",zoff=STANDOFF); add_circles(gh,grid_holes(),HOLE_D)
+doc.recompute(); pocket(gh,GRID_T+0.2,"GridHoles")
+
+sc=new_sketch("Sketch_ScrewHoles",zoff=0.0); add_circles(sc,SCREWS,SCREW_D)
+doc.recompute(); shroud_screw_pocket = pocket(sc,STANDOFF+GRID_T+0.2,"ScrewHoles")
+
+shroud.Tip = shroud_screw_pocket
+doc.recompute()
+
+clip = doc.addObject("PartDesign::Body", "UsbClip")
+xy_c = None
+for f in clip.Origin.OriginFeatures:
+    if "XY" in f.Label or "XY" in f.Name: xy_c = f; break
+
+def new_csk(name, zoff=0.0):
+    return new_sketch_in(clip, xy_c, name, zoff)
+
+hub_x0 = -HUB_L/2.0
+hub_x1 =  HUB_L/2.0
+hub_y0 =  SCREW_DY
+hub_y1 =  SCREW_DY + HUB_W
+hub_cy = (hub_y0 + hub_y1) / 2.0
+
+cav_x0 = hub_x0 - HUB_CLEAR_SIDE
+cav_x1 = hub_x1 + HUB_CLEAR_SIDE
+cav_y0 = hub_y0 - HUB_CLEAR_SIDE
+cav_y1 = hub_y1 + HUB_CLEAR_SIDE
+
+rail_out_y0 = cav_y0 - RAIL_T
+rail_out_y1 = cav_y1 + RAIL_T
+end_out_x0  = cav_x0 - END_WALL_T
+end_out_x1  = cav_x1 + END_WALL_T
+
+plat_x0 = end_out_x0 - PLATFORM_MARGIN
+plat_x1 = end_out_x1 + PLATFORM_MARGIN
+plat_y0 = rail_out_y0 - PLATFORM_MARGIN
+plat_y1 = rail_out_y1 + PLATFORM_MARGIN
+
+RAIL_TOP = PLATFORM_T + RAIL_H
+
+base_sk = new_csk("Sketch_Platform")
+add_rounded_rect(base_sk, plat_x0, plat_y0, plat_x1, plat_y1, 6.0)
+doc.recompute()
+clip_tip = pad_in(clip, base_sk, PLATFORM_T, "Platform")
+
+try:
+    names = []
+    for i, e in enumerate(clip_tip.Shape.Edges):
+        bb = e.BoundBox
+        if bb.ZLength < 1e-6 and math.hypot(bb.XLength, bb.YLength) > 20.0 and abs(bb.ZMax) < 1e-3:
+            names.append("Edge%d" % (i + 1))
+    if names:
+        base_ch = App.ActiveDocument.addObject("PartDesign::Chamfer", "PlatformChamfer")
+        base_ch.Base = (clip_tip, names); base_ch.Size = BASE_CHAMFER
+        clip.addObject(base_ch); doc.recompute()
+        clip_tip = base_ch
+except Exception as e:
+    App.Console.PrintWarning("Platform chamfer skipped (%s)\n" % str(e)[:60])
+
+bosses_sk = new_csk("Sketch_ScrewBosses")
+add_circles(bosses_sk, CLIP_SCREWS, BOSS_D)
+doc.recompute()
+clip_tip = pad_in(clip, bosses_sk, PLATFORM_T, "ScrewBosses")
+
+csk_holes = new_csk("Sketch_ClipHoles", zoff=PLATFORM_T)
+add_circles(csk_holes, CLIP_SCREWS, SCREW_D)
+doc.recompute()
+clip_tip = pocket_in(clip, csk_holes, PLATFORM_T + 1.0, "ClipHoles", reversed=False)
+
+rails_sk = new_csk("Sketch_Rails", zoff=PLATFORM_T)
+add_rect(rails_sk, end_out_x0, cav_y1, end_out_x1, rail_out_y1)
+doc.recompute()
+clip_tip = pad_in(clip, rails_sk, RAIL_H, "Rails")
+
+ends_sk = new_csk("Sketch_EndWalls", zoff=PLATFORM_T)
+add_rect(ends_sk, end_out_x0, rail_out_y0, cav_x0, rail_out_y1)
+add_rect(ends_sk, cav_x1, rail_out_y0, end_out_x1, rail_out_y1)
+doc.recompute()
+clip_tip = pad_in(clip, ends_sk, RAIL_H, "EndWalls")
+
+notch_sk = new_csk("Sketch_CableNotches", zoff=RAIL_TOP)
+add_rect(notch_sk, end_out_x0, hub_cy - CABLE_GAP_W/2.0, cav_x0, hub_cy + CABLE_GAP_W/2.0)
+add_rect(notch_sk, cav_x1, hub_cy - CABLE_GAP_W/2.0, end_out_x1, hub_cy + CABLE_GAP_W/2.0)
+doc.recompute()
+clip_tip = pocket_in(clip, notch_sk, RAIL_H + 1.0, "CableNotches", reversed=False)
+
+lips_sk = new_csk("Sketch_Lips", zoff=RAIL_TOP - LIP_T)
+add_rect(lips_sk, cav_x0, cav_y1 - LIP_DEPTH, cav_x1, cav_y1)
+doc.recompute()
+clip_tip = pad_in(clip, lips_sk, LIP_T, "Lips")
+
+clip_tip = chamfer_edge_at(clip, clip_tip, "LipChamferFar",
+                            cav_y1 - LIP_DEPTH, RAIL_TOP - LIP_T, LIP_CHAMFER)
+
+tab_cx = 0.0
+tab_x0 = tab_cx - CTAB_WIDTH/2.0
+tab_x1 = tab_cx + CTAB_WIDTH/2.0
+tab_y0 = rail_out_y1 - CTAB_OVERLAP
+tab_y1 = rail_out_y1 + CTAB_LEN
+
+ctab_sk = new_csk("Sketch_CableTab")
+add_rounded_rect(ctab_sk, tab_x0, tab_y0, tab_x1, tab_y1, 4.0)
+doc.recompute()
+clip_tip = pad_in(clip, ctab_sk, RAIL_TOP, "CableTab")
+
+slot1_cy = rail_out_y1 + (CTAB_LEN - CTAB_SLOT_GAP)/2.0
+slot2_cy = slot1_cy + CTAB_SLOT_GAP
+cslot_sk = new_csk("Sketch_CableSlots", zoff=RAIL_TOP)
+add_ztie_slot(cslot_sk, tab_cx, slot1_cy)
+add_ztie_slot(cslot_sk, tab_cx, slot2_cy)
+doc.recompute()
+clip_tip = pocket_in(clip, cslot_sk, RAIL_TOP + 1.0, "CableSlots", reversed=False)
+
+clip.Tip = clip_tip
+doc.recompute()
+
+try:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewIsometric(); Gui.SendMsgToActiveView("ViewFit")
+except Exception: pass
+
+App.Console.PrintMessage(
+    "\nv3.3 built: Shroud unchanged from v2. New UsbClip: %.1fx%.1fx%.1fmm chunky snap-fit "
+    "cradle, FAR-side rail+lip only (%.1fmm thick x %.1fmm tall, %.1fmm lip overhang) for a "
+    "%.1fx%.1fx%.1fmm hub -- near rail removed for USB port access, no zip ties on the hub "
+    "itself. 2x %.1fmm dia screw bosses, shifted %.1fmm from the Shroud's real fan-screw Y "
+    "toward the open near edge (CLIP_HOLE_OUTWARD). Both end walls have a %.1fmm cable "
+    "pass-through notch on the hub's centreline. Cable zip-tie tab centred at X=0, "
+    "%.1fx%.1fmm footprint.\n"
+    "UNVERIFIED / UNRESOLVED: (1) UsbClip's screw holes no longer align with the Shroud's "
+    "real fan-screw holes by %.1fmm -- how UsbClip actually attaches now is not resolved "
+    "here. (2) whether single-sided (far-lip-only) retention is enough to keep the hub "
+    "seated. (3) whether the lip's lead-in chamfer lets the rail flex enough by hand. (4) "
+    "as always, whether the screws are long enough for the clip's %.1fmm added on top of the "
+    "grille's own %.1fmm stack. Check all of this before assembling.\n"
+    % (plat_x1-plat_x0, plat_y1-plat_y0, RAIL_TOP,
+       RAIL_T, RAIL_H, LIP_DEPTH,
+       HUB_L, HUB_W, HUB_H, BOSS_D, CLIP_HOLE_OUTWARD,
+       CABLE_GAP_W,
+       tab_x1-tab_x0, tab_y1-tab_y0,
+       CLIP_HOLE_OUTWARD,
+       RAIL_TOP, STANDOFF+GRID_T))

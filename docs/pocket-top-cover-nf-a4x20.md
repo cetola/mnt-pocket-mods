@@ -2,7 +2,7 @@
 
 A FreeCAD script that builds a lid with a collar for a Noctua NF-A4x20 fan over
 a single 20 x 20 x 10 mm heatsink, plus a separate grille cover. It is based on
-`pocket-top-cover.FCMacro` and `pocket-top-cover-nh.FCMacro`. Written for
+`pocket-top-cover.FCMacro` and `pocket-top-cover-nh-l9.FCMacro`. Written for
 FreeCAD 26.3.
 
 ## Parts
